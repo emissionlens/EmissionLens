@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Frontend structure for EmissionLens AI, including measurement inputs,
-prediction controls, validation messages and model prediction results. -->
-
+prediction controls, validation messages, prediction results
+and guidance for interpreting the predicted CO concentration. -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -108,6 +108,12 @@ prediction controls, validation messages and model prediction results. -->
           <p class="result-label">Predicted CO concentration</p>
           <p id="prediction-value" class="prediction-value">--</p>
           <p id="model-version" class="model-version">Model version: --</p>
+          <p>
+              The predicted concentration is expressed in milligrams
+               of carbon monoxide per cubic meter (mg/m&sup3;).
+              This is a model-based estimate, not a direct measurement.
+          </p>
+          
         </div>
       </section>
 
