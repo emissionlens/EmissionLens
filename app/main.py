@@ -1,92 +1,130 @@
-"""Temporary synthetic prediction service for local Docker and PR smoke checks."""
-import json
+"""Main FastAPI backend serving the frontend, managing the model,
+validating inputs and handling prediction requests."""
+
+# lifespan(): Loads and checks the model when the application starts.
+# home(): Reads and validates the sample measurements and passes them to the HTML template
+# get_loaded_model(): Checks whether a usable model is available.
+# health(): Checks whether the application is running.
+# ready(): Checks whether the application is ready to make predictions.
+# model_info(): Returns the loaded model's source and version.
+# predict(): Receives validated inputs and returns the CO prediction.
+
 import logging
-import math
 import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import joblib
-import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 
 from app.logging_conf import configure_logging
-from common.config import FEATURES, SMOKE_INPUT
+from app.model_loader import load_model
+from app.predictor import predict_co
+from app.schemas import PredictionInput
 
 log = logging.getLogger(__name__)
 
 
-def predict_sample(model, sample: dict[str, float]) -> float:
-    estimate = float(model.predict(pd.DataFrame([sample], columns=FEATURES))[0])
-    if not math.isfinite(estimate):
-        raise ValueError("synthetic fixture returned a nonfinite prediction")
-    return max(0.0, estimate)
+# Locate frontend files and sample measurements.
+BASE_DIR = Path(__file__).resolve().parent
+SAMPLE_PATH = BASE_DIR.parent / "samples" / "valid_input.json"
 
 
 @asynccontextmanager
 async def lifespan(service: FastAPI):
     configure_logging(os.getenv("LOG_LEVEL", "INFO"))
-    service.state.fixture = None
-    directory = os.getenv("LOCAL_MODEL_DIR")
-    if os.getenv("APP_ENV") == "test" and directory:
-        fixture_dir = Path(directory)
-        try:
-            metadata = json.loads((fixture_dir / "model-meta.json").read_text(encoding="utf-8"))
-            version = metadata["version"]
-            if metadata.get("dataset_version") != "synthetic" or not isinstance(version, str) or not version:
-                raise ValueError("missing synthetic fixture metadata")
-            # joblib artifacts must come from the trusted local generator.
-            model = joblib.load(fixture_dir / "model.joblib")
-            predict_sample(model, SMOKE_INPUT)
-        except Exception:
-            log.exception("Could not start the synthetic fixture")
-        else:
-            service.state.fixture = (model, version)
-            log.info("Loaded synthetic fixture version %s", version)
+    service.state.loaded_model = None
+
+    # Load the appropriate model when the application starts.
+    try:
+        service.state.loaded_model = load_model()
+    except Exception:
+        log.exception("Could not load the model")
+    else:
+        _, version, source = service.state.loaded_model
+        log.info("Loaded model version %s from %s", version, source)
+
     yield
 
 
 app = FastAPI(
-    title="EmissionLens CI smoke fixture",
+    title="EmissionLens AI",
     lifespan=lifespan,
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
 )
 
 
-def loaded_fixture() -> tuple:
-    if app.state.fixture is None:
-        raise HTTPException(503, "Synthetic fixture unavailable. Enable test mode and mount the fixture.")
-    return app.state.fixture
+# Make CSS and JavaScript files available to the browser.
+app.mount(
+    "/static",
+    StaticFiles(directory=BASE_DIR / "static"),
+    name="static",
+)
+
+# Configure the HTML template directory.
+templates = Jinja2Templates(
+    directory=BASE_DIR / "templates"
+)
+
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    sample = PredictionInput.model_validate_json(
+        SAMPLE_PATH.read_text(encoding="utf-8")
+    )
+
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={"sample_input": sample.model_dump()},
+    )
+
+
+def get_loaded_model():
+    if app.state.loaded_model is None:
+        raise HTTPException(503, "Model unavailable")
+
+    return app.state.loaded_model
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+def health():
     return {"status": "ok"}
 
 
 @app.get("/ready")
-def ready() -> dict[str, str]:
-    _, version = loaded_fixture()
-    return {"status": "ready", "model_version": version}
+def ready():
+    _, version, _ = get_loaded_model()
+
+    return {
+        "status": "ready",
+        "model_version": version,
+    }
 
 
 @app.get("/model-info")
-def model_info() -> dict[str, str]:
-    _, version = loaded_fixture()
-    return {"source": "synthetic", "model_version": version}
+def model_info():
+    _, version, source = get_loaded_model()
+
+    return {
+        "source": source,
+        "model_version": version,
+    }
 
 
 @app.post("/predict")
-def predict(sample: dict[str, float]) -> dict[str, str | float]:
-    model, version = loaded_fixture()
-    if sample != SMOKE_INPUT:
-        raise HTTPException(400, "The fixture accepts the documented synthetic smoke input.")
+def predict(sample: PredictionInput):
+    model, version, _ = get_loaded_model()
+
+    try:
+        result = predict_co(model, sample, version)
+    except Exception:
+        log.exception("Prediction failed")
+        raise HTTPException(500, "Prediction failed") from None
+
     return {
         "prediction_id": uuid.uuid4().hex,
-        "co_mg_m3": predict_sample(model, sample),
-        "unit": "mg/m³",
-        "model_version": version,
+        **result,
     }

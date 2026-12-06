@@ -1,4 +1,5 @@
 """Send service logs to stdout for collection by the runtime."""
+#Sets up how the application records activities and errors.
 import logging
 import sys
 

@@ -1,8 +1,9 @@
+
+# Exclude development files, datasets, secrets and local artifacts.
 .git
 .github
 .venv
 data
-ml
 tests
 scripts
 artifacts
@@ -17,3 +18,17 @@ __pycache__
 .ruff_cache
 dvc.yaml
 dvc.lock
+
+# Exclude ML modules by default.
+ml/*
+
+# Allow only the registry and its required Python dependencies.
+# Preserve the existing ML implementation without modifying it.
+!ml/__init__.py
+!ml/registry.py
+!ml/evaluate.py
+!ml/promotion.py
+!ml/train.py
+!ml/data.py
+!ml/provenance.py
+!ml/validate.py

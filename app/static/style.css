@@ -1,0 +1,283 @@
+/* Professional engineering dashboard with subtle pink branding. */
+
+:root {
+    --background: #f4f6f9;
+    --white: #ffffff;
+    --navy: #192638;
+    --text: #334155;
+    --muted: #64748b;
+    --pink: #a54d70;
+    --dark-pink: #853b59;
+    --soft-pink: #e4a0b7;
+    --light-pink: #f9eef3;
+    --border: #e0e5eb;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: var(--background);
+    color: var(--text);
+    min-height: 100vh;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+/* Professional header and pink leaf logo */
+
+.topbar {
+    background: var(--navy);
+    border-bottom: 3px solid var(--pink);
+    padding: 20px 6%;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.logo {
+    width: 52px;
+    height: 52px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.logo-svg {
+    width: 36px;
+    height: 36px;
+    fill: var(--soft-pink);
+    color: var(--navy);
+}
+
+.brand h1 {
+    color: var(--white);
+    font-size: 26px;
+    margin: 0;
+    letter-spacing: -0.5px;
+}
+
+.tagline {
+    color: #bdc7d5;
+    font-size: 13px;
+    margin: 4px 0 0;
+}
+
+/* Main layout and cards */
+
+.main-content {
+    max-width: 1000px;
+    margin: 36px auto;
+    padding: 0 22px 30px;
+}
+
+.card {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px;
+    margin-bottom: 22px;
+    box-shadow: 0 4px 16px rgba(25, 38, 56, 0.05);
+}
+
+.intro-card {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 4px 0 12px;
+}
+
+h2 {
+    color: var(--navy);
+    margin: 0 0 12px;
+    font-size: 23px;
+    font-weight: 650;
+}
+
+.intro-card p {
+    color: var(--muted);
+    line-height: 1.7;
+    margin-bottom: 0;
+}
+
+/* Measurement input fields */
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+label {
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+label span {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+input {
+    width: 100%;
+    padding: 13px;
+    border: 1px solid #d6dce5;
+    border-radius: 6px;
+    background: #f8fafc;
+    color: var(--navy);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+input::placeholder {
+    color: #94a3b8;
+}
+
+input:focus {
+    border-color: var(--pink);
+    box-shadow: 0 0 0 3px var(--light-pink);
+    background: var(--white);
+}
+
+/* Buttons */
+
+.button-row {
+    display: flex;
+    gap: 14px;
+    margin-top: 28px;
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+}
+
+button {
+    flex: 1;
+    padding: 14px;
+    border-radius: 7px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.primary-btn {
+    background: var(--pink);
+    color: var(--white);
+    border: 1px solid var(--pink);
+}
+
+.primary-btn:hover {
+    background: var(--dark-pink);
+}
+
+.secondary-btn {
+    background: var(--white);
+    border: 1px solid #cbd5e1;
+    color: var(--text);
+}
+
+.secondary-btn:hover {
+    background: var(--background);
+}
+
+button:focus-visible {
+    outline: 3px solid var(--soft-pink);
+    outline-offset: 3px;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* Prediction result */
+
+.result-card {
+    text-align: left;
+    background: var(--white);
+    border-top: 4px solid var(--pink);
+}
+
+.result-placeholder {
+    color: var(--muted);
+    padding: 20px 0;
+}
+
+.result-label {
+    color: var(--muted);
+    font-size: 15px;
+}
+
+.prediction-value {
+    color: var(--navy);
+    font-size: 42px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin: 12px 0;
+}
+
+.model-version {
+    display: inline-block;
+    background: var(--background);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+/* Validation errors */
+
+.error-message {
+    margin-top: 20px;
+    padding: 14px;
+    border: 1px solid #fecaca;
+    background: #fff1f2;
+    color: #b91c1c;
+    border-radius: 6px;
+    white-space: pre-line;
+}
+
+/* Responsive layout for smaller screens */
+
+@media (max-width: 700px) {
+    .form-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .card {
+        padding: 22px;
+    }
+}
+
+@media (max-width: 450px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .button-row {
+        flex-direction: column;
+    }
+
+    .prediction-value {
+        font-size: 30px;
+    }
+}
