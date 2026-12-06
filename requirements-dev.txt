@@ -1,4 +1,8 @@
+# Runtime and development dependencies for automated
+# testing, code quality and security verification.
 -r requirements.txt
+
 pytest==8.3.3
+httpx==0.28.1
 ruff==0.6.9
 bandit==1.7.10

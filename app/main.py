@@ -8,6 +8,7 @@ validating inputs and handling prediction requests."""
 # ready(): Checks whether the application is ready to make predictions.
 # model_info(): Returns the loaded model's source and version.
 # predict(): Receives validated inputs and returns the CO prediction.
+# validation_exception_handler(): Returns JSON-safe validation errors.
 
 import logging
 import os
@@ -16,7 +17,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -54,6 +56,26 @@ app = FastAPI(
     title="EmissionLens AI",
     lifespan=lifespan,
 )
+
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+):
+    errors = [
+        {
+            "loc": error["loc"],
+            "msg": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors},
+    )
 
 
 # Make CSS and JavaScript files available to the browser.
