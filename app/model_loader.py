@@ -1,9 +1,12 @@
-"""Load the appropriate model according to the application environment."""
-# load_test_model(): Loads Person A's synthetic model from a local directory.
 
-# load_champion_model(): Connects to MLflow and loads Person B's approved champion model.
+"""Load and validate the synthetic or approved champion model at startup."""
 
-# load_model(): Selects the correct model based on the environment and checks whether it can make a valid prediction.
+# load_test_model(): Loads Person A's local synthetic model.
+# load_champion_model(): Reuses Person B's registry implementation
+# to resolve, validate and load the approved champion.
+# load_model(): Selects the environment-specific model and
+# verifies that it can generate a valid prediction.
+
 import json
 import math
 import os
@@ -37,28 +40,27 @@ def load_test_model():
 
 
 def load_champion_model():
-    import mlflow.sklearn
+    import mlflow
     from mlflow import MlflowClient
 
-    mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
+    from ml.registry import MODEL_NAME, load_champion
 
-    registry_uri = os.getenv("MLFLOW_REGISTRY_URI")
-    if registry_uri:
-        mlflow.set_registry_uri(registry_uri)
+    tracking_uri = os.environ["MLFLOW_TRACKING_URI"]
+    mlflow.set_tracking_uri(tracking_uri)
 
-    model_name = os.getenv("MLFLOW_MODEL_NAME", "EmissionLens-CO")
+    registry_uri = os.getenv("MLFLOW_REGISTRY_URI") or tracking_uri
+    mlflow.set_registry_uri(registry_uri)
+
+    model_name = os.getenv("MODEL_NAME", MODEL_NAME)
 
     client = MlflowClient()
 
-    version = client.get_model_version_by_alias(
-        model_name, "champion"
-    ).version
-
-    model = mlflow.sklearn.load_model(
-        f"models:/{model_name}/{version}"
+    champion, model = load_champion(
+        client,
+        model_name=model_name,
     )
 
-    return model, str(version), "mlflow"
+    return model, str(champion.version), "mlflow"
 
 
 def load_model():

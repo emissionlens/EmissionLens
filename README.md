@@ -4,7 +4,7 @@ EmissionLens is an academic MLOps project for estimating industrial gas-turbine 
 
 The application includes a FastAPI backend and an integrated HTML, CSS and JavaScript frontend for predicting CO concentration.
 
-The website, input validation, prediction endpoints and Docker container have been verified locally using a synthetic test model. Integration with the approved MLflow champion, automated application tests and production deployment remain pending.
+The website, input validation, prediction endpoints and Docker container have been verified locally using both the synthetic test model and the approved MLflow champion. The application successfully retrieves the champion from DagsHub, validates it and reports its concrete model version. Dedicated automated application tests and production deployment on Render remain pending.
 
 ## Application architecture
 
@@ -12,7 +12,8 @@ EmissionLens uses an integrated architecture in which FastAPI serves both the we
 
 - `app/main.py`: API endpoints, application startup and frontend integration.
 - `app/schemas.py`: Input validation using Pydantic.
-- `app/model_loader.py`: Synthetic test model and MLflow champion loading.
+- `app/model_loader.py`: Environment selection, MLflow connection configuration and model loading.
+- `ml/registry.py`: Reused champion retrieval, approval verification, training lineage validation and model compatibility checks.
 - `app/predictor.py`: CO prediction logic.
 - `app/templates/index.html`: Website structure.
 - `app/static/style.css`: Website design.
@@ -56,6 +57,59 @@ Click **Load Sample** to populate the nine measurement fields, then click **Pred
 
 The synthetic model is intended exclusively for testing and must not be used in production.
 
+## Run locally with the approved champion
+
+Production mode retrieves the approved model from the shared MLflow registry hosted on DagsHub.
+
+Authorized repository access and a personal DagsHub access token are required.
+
+Configure the following environment variables in PowerShell:
+
+```powershell
+$env:APP_ENV="production"
+$env:MODEL_NAME="EmissionLens-CO"
+$env:MLFLOW_TRACKING_URI="https://dagshub.com/amarfarshoukh/EmissionLens.mlflow"
+$env:MLFLOW_REGISTRY_URI=$env:MLFLOW_TRACKING_URI
+$env:MLFLOW_TRACKING_USERNAME="YOUR_USERNAME"
+```
+
+Securely provide your personal DagsHub token through
+`MLFLOW_TRACKING_PASSWORD` in the same terminal session.
+Never commit credentials to GitHub.
+
+Start the application:
+
+```powershell
+python -m uvicorn app.main:app --reload
+```
+
+The application resolves the champion alias dynamically and
+loads the corresponding approved concrete model version.
+
+The registry implementation verifies model readiness,
+approval status, source training run, feature order and
+prediction validity before the application becomes ready.
+
+Open http://127.0.0.1:8000/ to generate predictions.
+
+## Docker runtime configuration
+
+The same Docker image supports both test and production modes
+through environment variables.
+
+- Test mode loads a mounted synthetic model.
+- Production mode retrieves the approved MLflow champion.
+
+The Docker image includes the registry module and its indirect
+Python dependencies to preserve the existing ML implementation.
+
+Training-related modules are included for import resolution only.
+The application does not execute model training or load training
+datasets during inference.
+
+Training datasets, local model artifacts and credentials are
+excluded from the Docker build context.
+
 ## API endpoints
 
 | Method | Path | Purpose |
@@ -87,6 +141,7 @@ The website uses the measurements stored in `samples/valid_input.json`:
 }
 ```
 
+
 ## Application verification status
 
 The following checks have passed locally:
@@ -95,13 +150,30 @@ The following checks have passed locally:
 - Input validation and prediction.
 - Model version reporting.
 - Model-unavailable error handling.
+- DagsHub authentication and authorized model retrieval.
+- Champion approval, readiness and training lineage verification.
+- Model feature compatibility and startup prediction checks.
+- Local inference using the approved MLflow champion.
 - Docker image build and container execution.
-- HTTP container smoke test.
+- HTTP container smoke tests in both test and production modes.
 - Ruff code quality checks.
 - Bandit security scan at medium and high severity.
-- All 26 existing automated tests.
+- All 247 existing automated tests.
 
-Production MLflow champion verification remains pending. The current application verification uses the synthetic test model, version `test-1`.
+### Verified model versions
+
+| Environment | Model source | Version | Smoke test CO estimate (mg/m3) |
+|---|---|---|---|
+| Test | Local synthetic model | test-1 | 1.5001 |
+| Production | MLflow champion | 1 | 3.2260 |
+
+Both smoke tests passed using the same Docker image.
+
+The approved champion verified during integration was version 1,
+an ExtraTreesRegressor registered under EmissionLens-CO.
+
+Dedicated automated application tests, automated deployment
+workflows and the public Render deployment remain pending.
 
 
 ## Local CI checks

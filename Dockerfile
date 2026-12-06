@@ -1,5 +1,7 @@
 # Builds the EmissionLens runtime image, including the backend,
-# frontend, shared configuration and representative sample input.
+# frontend, shared configuration, representative sample input
+# and ML modules required for approved champion inference.
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -16,6 +18,15 @@ RUN pip install -r requirements.txt
 COPY app ./app
 COPY common ./common
 COPY samples ./samples
+
+# Include indirect training and promotion dependencies
+# required by registry.py to preserve Person B's existing
+# implementation without modifying the training pipeline. (instead of editing her work by lazy import)
+#
+# These modules are imported for dependency resolution.
+# No model training or dataset loading occurs during inference.
+# Only the ML modules allowed by .dockerignore are copied.
+COPY ml ./ml
 
 USER appuser
 EXPOSE 8000
