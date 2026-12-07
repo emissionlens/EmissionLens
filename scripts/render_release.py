@@ -9,7 +9,6 @@ from scripts.deploy_render import (
     get_live_image,
 )
 
-
 REQUIRED_ENVIRONMENT = (
     "RENDER_API_KEY",
     "RENDER_DEPLOY_HOOK",

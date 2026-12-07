@@ -8,7 +8,6 @@ import pytest
 
 from scripts import render_release
 
-
 IMAGE = (
     "docker.io/zahraatar/emissionlens@sha256:"
     + "a" * 64
