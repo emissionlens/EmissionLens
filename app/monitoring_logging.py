@@ -91,7 +91,15 @@ class RequestLoggingMiddleware:
             None,
         )
 
-        if scope["type"] != "http" or logger is None:
+        metrics = getattr(
+            getattr(service, "state", None),
+            "metrics",
+            None,
+        )
+
+        if scope["type"] != "http" or (
+            logger is None and metrics is None
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -135,6 +143,21 @@ class RequestLoggingMiddleware:
             }:
                 method = "OTHER"
 
+            duration = perf_counter() - started
+
+            if metrics is not None:
+                try:
+                    metrics.record_request(
+                        method, route, status, duration
+                    )
+                except Exception:
+                    safe_event(
+                        logger,
+                        "request_metrics_failed",
+                        failed=True,
+                        request_id=request_id,
+                    )
+
             safe_event(
                 logger,
                 "request_completed",
@@ -144,6 +167,6 @@ class RequestLoggingMiddleware:
                 path=route,
                 status=status,
                 duration_ms=round(
-                    (perf_counter() - started) * 1000, 3
+                    duration * 1000, 3
                 ),
             )
