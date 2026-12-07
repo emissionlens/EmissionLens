@@ -473,4 +473,3 @@ application image and share the production concurrency group with CD.
 
 Successful promotion and rollback were demonstrated in isolated local
 staging because the official V2 candidate failed the frozen quality gates.
-
