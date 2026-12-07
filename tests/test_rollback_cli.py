@@ -244,3 +244,206 @@ def test_changed_champion_during_preparation(setup_cli):
     assert result["champion_after"] == "3"
 
     setup_cli.executor.assert_not_called()
+@pytest.fixture
+def main_setup(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "MLFLOW_TRACKING_URI",
+        "https://example.mlflow.test",
+    )
+
+    adapter = MagicMock()
+    factory = MagicMock(return_value=adapter)
+    client = MagicMock()
+
+    runner = MagicMock(
+        return_value={"success": True}
+    )
+
+    monkeypatch.setattr(
+        rollback,
+        "RenderRelease",
+        factory,
+    )
+
+    monkeypatch.setattr(
+        rollback,
+        "MlflowClient",
+        MagicMock(return_value=client),
+    )
+
+    monkeypatch.setattr(
+        rollback,
+        "get_git_sha",
+        lambda: "test-commit",
+    )
+
+    monkeypatch.setattr(
+        rollback.mlflow,
+        "set_tracking_uri",
+        MagicMock(),
+    )
+
+    monkeypatch.setattr(
+        rollback.mlflow,
+        "set_registry_uri",
+        MagicMock(),
+    )
+
+    monkeypatch.setattr(
+        rollback.mlflow,
+        "set_experiment",
+        MagicMock(
+            return_value=SimpleNamespace(
+                experiment_id="1"
+            )
+        ),
+    )
+
+    monkeypatch.setattr(
+        rollback,
+        "run_rollback",
+        runner,
+    )
+
+    return SimpleNamespace(
+        adapter=adapter,
+        factory=factory,
+        client=client,
+        runner=runner,
+        arguments=[
+            "rollback",
+            "--to-version",
+            "1",
+            "--reason",
+            "Restore previously approved model",
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+
+
+def test_main_prepare_only_avoids_render(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        rollback.sys,
+        "argv",
+        main_setup.arguments + ["--prepare-only"],
+    )
+
+    rollback.main()
+
+    main_setup.factory.assert_not_called()
+
+    kwargs = main_setup.runner.call_args.kwargs
+
+    assert kwargs["redeploy"] is None
+    assert kwargs["verify_live"] is None
+
+
+def test_main_release_connects_callbacks(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        rollback.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    rollback.main()
+
+    main_setup.factory.assert_called_once()
+
+    kwargs = main_setup.runner.call_args.kwargs
+
+    assert (
+        kwargs["redeploy"]
+        is main_setup.adapter.redeploy
+    )
+
+    assert (
+        kwargs["verify_live"]
+        is main_setup.adapter.verify_live
+    )
+
+    assert main_setup.runner.call_args.args == (
+        main_setup.client,
+        "1",
+    )
+
+    assert kwargs["reason"] == (
+        "Restore previously approved model"
+    )
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        [],
+        ["--prepare-only", "--release"],
+    ],
+)
+def test_main_requires_exactly_one_mode(
+    main_setup,
+    monkeypatch,
+    flags,
+):
+    monkeypatch.setattr(
+        rollback.sys,
+        "argv",
+        main_setup.arguments + flags,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        rollback.main()
+
+    assert error.value.code == 2
+
+    main_setup.factory.assert_not_called()
+    main_setup.runner.assert_not_called()
+
+
+def test_main_failed_deployment_setup_stops_rollback(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        rollback.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    main_setup.factory.side_effect = RuntimeError(
+        "Cannot identify live image"
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Cannot identify live image",
+    ):
+        rollback.main()
+
+    main_setup.runner.assert_not_called()
+
+
+def test_main_failed_rollback_exits_nonzero(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        rollback.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    main_setup.runner.return_value = {
+        "success": False,
+        "decision": "rollback_failed",
+    }
+
+    with pytest.raises(SystemExit) as error:
+        rollback.main()
+
+    assert error.value.code == 1
