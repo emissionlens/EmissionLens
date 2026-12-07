@@ -1,0 +1,52 @@
+# Independent local monitoring stack.
+# Not used by Render or the production deployment workflows.
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: monitoring/Dockerfile
+    image: emissionlens-monitoring:local
+    environment:
+      APP_ENV: production
+      MONITORING_ENABLED: "true"
+      LOG_LEVEL: INFO
+      MODEL_NAME: ${MONITORING_MODEL_NAME:-EmissionLens-CO}
+      MLFLOW_TRACKING_URI: ${MONITORING_MLFLOW_URI:-https://dagshub.com/amarfarshoukh/EmissionLens.mlflow}
+      MLFLOW_REGISTRY_URI: ${MONITORING_REGISTRY_URI:-}
+      MLFLOW_TRACKING_USERNAME: ${MONITORING_MLFLOW_USERNAME:-}
+      MLFLOW_TRACKING_PASSWORD: ${MONITORING_MLFLOW_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8002:8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9091:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${MONITORING_GRAFANA_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+
+volumes:
+  prometheus-data:
+  grafana-data:
