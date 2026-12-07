@@ -25,6 +25,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.logging_conf import configure_logging
 from app.model_loader import load_model
+from app.monitoring_drift import start_drift_monitor
 from app.monitoring_logging import (
     RequestLoggingMiddleware,
     create_structured_logger,
@@ -55,6 +56,7 @@ async def lifespan(service: FastAPI):
     )
     structured_logger = service.state.structured_logger
     service.state.loaded_model = None
+    service.state.drift_monitor = None
 
     # Load the appropriate model when the application starts.
     try:
@@ -80,6 +82,12 @@ async def lifespan(service: FastAPI):
                 "model_loaded",
                 model_version=version,
                 source=source,
+            )
+
+        # Initialize monitoring separately from model readiness.
+        if monitoring_enabled():
+            service.state.drift_monitor = start_drift_monitor(
+                version, source, structured_logger
             )
 
     yield
@@ -206,6 +214,25 @@ def predict(sample: PredictionInput, request: Request):
         raise HTTPException(500, "Prediction failed") from None
 
     prediction_id = uuid.uuid4().hex
+
+    # Observe validated inputs only after successful inference.
+    drift_monitor = getattr(
+        request.app.state, "drift_monitor", None
+    )
+
+    if drift_monitor is not None:
+        try:
+            drift_monitor.observe(
+                sample.model_dump(),
+                model_version=version,
+            )
+        except Exception:
+            safe_event(
+                structured_logger,
+                "drift_observation_failed",
+                failed=True,
+                model_version=version,
+            )
 
     # Log the prediction without exposing its original input row.
     safe_event(
