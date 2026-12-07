@@ -12,6 +12,15 @@ on:
         default: v1
         required: true
 
+      mode:
+        description: Continuous training execution mode
+        type: choice
+        options:
+          - prepare-only
+          - release
+        default: prepare-only
+        required: true
+
 permissions:
   contents: read
 
@@ -21,9 +30,9 @@ concurrency:
 
 jobs:
   ct:
-    name: Continuous Training - Candidate Preparation
+    name: Continuous Training
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
 
     steps:
       - name: Require the main branch
@@ -50,24 +59,59 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-ml.txt
           python -m pip check
 
-      - name: Check required credentials
+      - name: Check required configuration
+        shell: bash
         env:
+          OPERATION_MODE: ${{ inputs.mode }}
           AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_SAS_TOKEN }}
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          APP_URL: ${{ vars.APP_URL }}
+          MODEL_NAME: ${{ vars.MODEL_NAME }}
         run: |
-          for variable in \
-            AZURE_STORAGE_SAS_TOKEN \
-            MLFLOW_TRACKING_URI \
-            MLFLOW_TRACKING_USERNAME \
+          set -euo pipefail
+
+          required=(
+            AZURE_STORAGE_SAS_TOKEN
+            MLFLOW_TRACKING_URI
+            MLFLOW_TRACKING_USERNAME
             MLFLOW_TRACKING_PASSWORD
-          do
+          )
+
+          case "$OPERATION_MODE" in
+            prepare-only)
+              ;;
+            release)
+              required+=(
+                RENDER_DEPLOY_HOOK
+                RENDER_API_KEY
+                RENDER_SERVICE_ID
+                APP_URL
+                MODEL_NAME
+              )
+              ;;
+            *)
+              echo "::error::Unsupported execution mode"
+              exit 1
+              ;;
+          esac
+
+          for variable in "${required[@]}"; do
             if [ -z "${!variable}" ]; then
-              echo "::error::Missing required secret: $variable"
+              echo "::error::Missing configuration: $variable"
               exit 1
             fi
           done
+
+          if [[ "$OPERATION_MODE" == "release" &&
+                "$MODEL_NAME" != "EmissionLens-CO" ]]; then
+            echo "::error::Unexpected registered model name"
+            exit 1
+          fi
 
       - name: Configure Azure DVC authentication
         env:
@@ -76,19 +120,27 @@ jobs:
           dvc remote modify --local azure sas_token "$AZURE_STORAGE_SAS_TOKEN"
           git check-ignore .dvc/config.local
 
-      - name: Execute CT candidate preparation
+      - name: Execute Continuous Training
+        shell: bash
         env:
           DATASET_VERSION: ${{ inputs.dataset-version }}
+          OPERATION_MODE: ${{ inputs.mode }}
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
+          set -euo pipefail
+
           export MLFLOW_REGISTRY_URI="$MLFLOW_TRACKING_URI"
 
           python -m ml.ct_cli \
             --dataset-version "$DATASET_VERSION" \
             --output-dir "$RUNNER_TEMP/emissionlens-ct" \
-            --prepare-only
+            "--${OPERATION_MODE}"
 
       - name: Upload CT decision evidence
         if: always()
@@ -101,11 +153,13 @@ jobs:
 
       - name: Write execution summary
         if: always()
+        env:
+          OPERATION_MODE: ${{ inputs.mode }}
         run: |
           {
             echo "## EmissionLens Continuous Training"
             echo ""
-            echo "Mode: candidate preparation only"
+            echo "Mode: $OPERATION_MODE"
             echo ""
             echo "Git SHA: $GITHUB_SHA"
             echo ""
