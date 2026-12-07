@@ -272,7 +272,6 @@ def test_candidate_run_is_linked_to_audit(setup_cli):
         "candidate_run_id",
         "candidate-run",
     )
-    
 @pytest.fixture
 def main_setup(monkeypatch, tmp_path):
     monkeypatch.setenv(
