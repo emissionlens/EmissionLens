@@ -17,6 +17,7 @@ from ml.registry import (
 )
 from ml.rollback import rollback_model
 from ml.train_baseline import get_git_sha
+from scripts.render_release import RenderRelease
 
 EXPERIMENT_NAME = "EmissionLens-CO"
 
@@ -242,11 +243,20 @@ def main():
         type=Path,
     )
 
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group(
+        required=True
+    )
+
+    mode.add_argument(
         "--prepare-only",
-        required=True,
         action="store_true",
         help="Validate target without changing champion",
+    )
+
+    mode.add_argument(
+        "--release",
+        action="store_true",
+        help="Restore an approved model and verify live deployment",
     )
 
     args = parser.parse_args()
@@ -261,6 +271,15 @@ def main():
         )
 
     git_sha = get_git_sha()
+
+    redeploy = None
+    verify_live = None
+
+    if args.release:
+        deployment = RenderRelease()
+
+        redeploy = deployment.redeploy
+        verify_live = deployment.verify_live
 
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_registry_uri(tracking_uri)
@@ -278,6 +297,8 @@ def main():
         git_sha=git_sha,
         output_dir=args.output_dir,
         experiment_id=experiment.experiment_id,
+        redeploy=redeploy,
+        verify_live=verify_live,
     )
 
     print(json.dumps(result, indent=2))

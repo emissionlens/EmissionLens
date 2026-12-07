@@ -7,9 +7,19 @@ on:
         description: Previously approved model version to restore
         type: string
         required: true
+
       reason:
         description: Rollback justification (no credentials)
         type: string
+        required: true
+
+      mode:
+        description: Rollback execution mode
+        type: choice
+        options:
+          - prepare-only
+          - release
+        default: prepare-only
         required: true
 
 permissions:
@@ -21,9 +31,9 @@ concurrency:
 
 jobs:
   rollback:
-    name: Rollback - Target Validation
+    name: Guarded Model Rollback
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - name: Require the main branch
@@ -49,38 +59,81 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip check
 
-      - name: Check required credentials
+      - name: Check required configuration
+        shell: bash
         env:
+          OPERATION_MODE: ${{ inputs.mode }}
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          APP_URL: ${{ vars.APP_URL }}
+          MODEL_NAME: ${{ vars.MODEL_NAME }}
         run: |
-          for variable in \
-            MLFLOW_TRACKING_URI \
-            MLFLOW_TRACKING_USERNAME \
+          set -euo pipefail
+
+          required=(
+            MLFLOW_TRACKING_URI
+            MLFLOW_TRACKING_USERNAME
             MLFLOW_TRACKING_PASSWORD
-          do
+          )
+
+          case "$OPERATION_MODE" in
+            prepare-only)
+              ;;
+            release)
+              required+=(
+                RENDER_DEPLOY_HOOK
+                RENDER_API_KEY
+                RENDER_SERVICE_ID
+                APP_URL
+                MODEL_NAME
+              )
+              ;;
+            *)
+              echo "::error::Unsupported execution mode"
+              exit 1
+              ;;
+          esac
+
+          for variable in "${required[@]}"; do
             if [ -z "${!variable}" ]; then
-              echo "::error::Missing required secret: $variable"
+              echo "::error::Missing configuration: $variable"
               exit 1
             fi
           done
 
-      - name: Validate rollback target
+          if [[ "$OPERATION_MODE" == "release" &&
+                "$MODEL_NAME" != "EmissionLens-CO" ]]; then
+            echo "::error::Unexpected registered model name"
+            exit 1
+          fi
+
+      - name: Execute guarded rollback
+        shell: bash
         env:
           TARGET_VERSION: ${{ inputs.version }}
           ROLLBACK_REASON: ${{ inputs.reason }}
+          OPERATION_MODE: ${{ inputs.mode }}
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
+          set -euo pipefail
+
           export MLFLOW_REGISTRY_URI="$MLFLOW_TRACKING_URI"
 
           python -m scripts.rollback \
             --to-version "$TARGET_VERSION" \
             --reason "$ROLLBACK_REASON" \
             --output-dir "$RUNNER_TEMP/emissionlens-rollback" \
-            --prepare-only
+            "--${OPERATION_MODE}"
 
       - name: Upload rollback decision evidence
         if: always()
@@ -93,11 +146,13 @@ jobs:
 
       - name: Write rollback summary
         if: always()
+        env:
+          OPERATION_MODE: ${{ inputs.mode }}
         run: |
           {
             echo "## EmissionLens Rollback"
             echo ""
-            echo "Mode: target validation only"
+            echo "Mode: $OPERATION_MODE"
             echo ""
             echo "Git SHA: $GITHUB_SHA"
             echo ""
