@@ -3,6 +3,7 @@ name: Production Deployment
 # Automatically deploy verified application changes merged into main.
 # Test the exact Docker image, publish it to Docker Hub,
 # deploy it on Render and verify the live prediction.
+# Resolve the linux/amd64 image digest for accurate deployment verification.
 
 on:
   push:
@@ -46,7 +47,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Build release image
-        run: docker build -t "$IMAGE_TAG" .
+        run: docker build --platform linux/amd64 -t "$IMAGE_TAG" .
 
       - name: Create controlled test model
         run: python -m ml.synthetic --out testmodel --version test-1
@@ -100,10 +101,36 @@ jobs:
             exit 1
           fi
 
-          echo "IMAGE_REF=${IMAGE_REPOSITORY}@${DIGEST}" >> "$GITHUB_ENV"
+          # Select the actual linux/amd64 image from the published index.
+          MANIFEST=$(docker buildx imagetools inspect \
+            "${IMAGE_REPOSITORY}@${DIGEST}" --raw)
 
-          printf 'Commit: %s\nTag: %s\nDigest: %s\n' \
-            "$GITHUB_SHA" "$IMAGE_TAG" "$DIGEST" > release-image.txt
+          PLATFORM_DIGEST=$(echo "$MANIFEST" | jq -er \
+            --arg digest "$DIGEST" '
+            if has("manifests") then
+              [.manifests[] |
+                select(.platform.os == "linux" and
+                       .platform.architecture == "amd64") |
+                .digest] |
+              if length == 1 then .[0]
+              else error("Expected one linux/amd64 image")
+              end
+            else
+              $digest
+            end
+          ')
+
+          if [[ ! "$PLATFORM_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid platform image digest"
+            exit 1
+          fi
+
+          echo "IMAGE_REF=${IMAGE_REPOSITORY}@${PLATFORM_DIGEST}" >> "$GITHUB_ENV"
+
+          printf 'Commit: %s\nTag: %s\nPublished digest: %s\nDeployment digest: %s\n' \
+            "$GITHUB_SHA" "$IMAGE_TAG" "$DIGEST" "$PLATFORM_DIGEST" > release-image.txt
+
+          cat release-image.txt
 
       - name: Resolve approved champion model
         env:
