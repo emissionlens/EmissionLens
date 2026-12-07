@@ -272,3 +272,200 @@ def test_candidate_run_is_linked_to_audit(setup_cli):
         "candidate_run_id",
         "candidate-run",
     )
+@pytest.fixture
+def main_setup(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "MLFLOW_TRACKING_URI",
+        "https://example.mlflow.test",
+    )
+
+    adapter = MagicMock()
+    factory = MagicMock(return_value=adapter)
+    client = MagicMock()
+
+    runner = MagicMock(
+        return_value={"success": True}
+    )
+
+    monkeypatch.setattr(
+        ct_cli,
+        "RenderRelease",
+        factory,
+    )
+
+    monkeypatch.setattr(
+        ct_cli,
+        "MlflowClient",
+        MagicMock(return_value=client),
+    )
+
+    monkeypatch.setattr(
+        ct_cli,
+        "get_git_sha",
+        lambda: "test-commit",
+    )
+
+    monkeypatch.setattr(
+        ct_cli.mlflow,
+        "set_tracking_uri",
+        MagicMock(),
+    )
+
+    monkeypatch.setattr(
+        ct_cli.mlflow,
+        "set_registry_uri",
+        MagicMock(),
+    )
+
+    monkeypatch.setattr(
+        ct_cli.mlflow,
+        "set_experiment",
+        MagicMock(
+            return_value=SimpleNamespace(
+                experiment_id="1"
+            )
+        ),
+    )
+
+    monkeypatch.setattr(
+        ct_cli,
+        "run_ct",
+        runner,
+    )
+
+    return SimpleNamespace(
+        adapter=adapter,
+        factory=factory,
+        client=client,
+        runner=runner,
+        arguments=[
+            "ct_cli",
+            "--dataset-version",
+            "v2",
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+
+
+def test_main_prepare_only_avoids_render(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        ct_cli.sys,
+        "argv",
+        main_setup.arguments + ["--prepare-only"],
+    )
+
+    ct_cli.main()
+
+    main_setup.factory.assert_not_called()
+
+    kwargs = main_setup.runner.call_args.kwargs
+
+    assert kwargs["redeploy"] is None
+    assert kwargs["verify_live"] is None
+
+
+def test_main_release_connects_callbacks(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        ct_cli.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    ct_cli.main()
+
+    main_setup.factory.assert_called_once()
+
+    kwargs = main_setup.runner.call_args.kwargs
+
+    assert (
+        kwargs["redeploy"]
+        is main_setup.adapter.redeploy
+    )
+
+    assert (
+        kwargs["verify_live"]
+        is main_setup.adapter.verify_live
+    )
+
+    assert main_setup.runner.call_args.args == (
+        main_setup.client,
+        "v2",
+    )
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        [],
+        ["--prepare-only", "--release"],
+    ],
+)
+def test_main_requires_exactly_one_mode(
+    main_setup,
+    monkeypatch,
+    flags,
+):
+    monkeypatch.setattr(
+        ct_cli.sys,
+        "argv",
+        main_setup.arguments + flags,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        ct_cli.main()
+
+    assert error.value.code == 2
+
+    main_setup.factory.assert_not_called()
+    main_setup.runner.assert_not_called()
+
+
+def test_main_failed_deployment_setup_stops_ct(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        ct_cli.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    main_setup.factory.side_effect = RuntimeError(
+        "Cannot identify live image"
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Cannot identify live image",
+    ):
+        ct_cli.main()
+
+    main_setup.runner.assert_not_called()
+
+
+def test_main_failed_release_exits_nonzero(
+    main_setup,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        ct_cli.sys,
+        "argv",
+        main_setup.arguments + ["--release"],
+    )
+
+    main_setup.runner.return_value = {
+        "success": False,
+        "decision": "promotion_failed_recovered",
+    }
+
+    with pytest.raises(SystemExit) as error:
+        ct_cli.main()
+
+    assert error.value.code == 1
