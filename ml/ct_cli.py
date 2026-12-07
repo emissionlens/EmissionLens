@@ -14,6 +14,7 @@ from ml.continuous_training import prepare_candidate
 from ml.ct_release import execute_release
 from ml.registry import MODEL_NAME
 from ml.train_baseline import get_git_sha
+from scripts.render_release import RenderRelease
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_NAME = "EmissionLens-CO"
@@ -305,11 +306,20 @@ def main():
         type=Path,
     )
 
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group(
+        required=True
+    )
+
+    mode.add_argument(
         "--prepare-only",
-        required=True,
         action="store_true",
         help="Evaluate and train without changing champion",
+    )
+
+    mode.add_argument(
+        "--release",
+        action="store_true",
+        help="Execute CT with verified deployment and recovery",
     )
 
     args = parser.parse_args()
@@ -324,6 +334,15 @@ def main():
         )
 
     git_sha = get_git_sha()
+
+    redeploy = None
+    verify_live = None
+
+    if args.release:
+        deployment = RenderRelease()
+
+        redeploy = deployment.redeploy
+        verify_live = deployment.verify_live
 
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_registry_uri(tracking_uri)
@@ -340,12 +359,16 @@ def main():
         git_sha=git_sha,
         output_dir=args.output_dir,
         experiment_id=experiment.experiment_id,
+        redeploy=redeploy,
+        verify_live=verify_live,
     )
 
     print(json.dumps(result, indent=2))
 
     if not result["success"]:
         raise SystemExit(1)
+
+
 
 
 if __name__ == "__main__":
