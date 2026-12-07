@@ -1,4 +1,8 @@
-name: Staging release candidate
+name: Staging
+
+# Validate the release candidate after merging into staging.
+# Reuse the existing CI workflow without production credentials.
+
 on:
   push:
     branches: [staging]
@@ -7,5 +11,5 @@ permissions:
   contents: read
 
 jobs:
-  release-candidate:
+  verify:
     uses: ./.github/workflows/ci.yml

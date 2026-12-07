@@ -1,44 +1,112 @@
 name: Rollback
+
 on:
   workflow_dispatch:
     inputs:
       version:
         description: Previously approved model version to restore
+        type: string
         required: true
       reason:
-        description: Why (recorded in MLflow)
-        default: manual rollback
+        description: Rollback justification (no credentials)
+        type: string
+        required: true
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: emissionlens-release
+  group: production-model-and-deployment
   cancel-in-progress: false
-
-env:
-  MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
-  MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-  MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
 
 jobs:
   rollback:
+    name: Rollback - Target Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install mlflow==2.16.2 "sqlalchemy>=2.0.30,<2.1"
-      - name: Restore alias (only versions that were approved)
-        run: python -m scripts.rollback --to-version "${{ inputs.version }}" --reason "${{ inputs.reason }}"
-      - name: Refresh service and verify live version
+      - name: Require the main branch
         run: |
-          python -m scripts.verify_deploy --url "${{ secrets.APP_URL }}" --reload \
-            --expect-version "${{ inputs.version }}" --api-key "${{ secrets.API_KEY }}" --timeout 300
-      - name: Record incident
-        if: failure()
-        env: { GH_TOKEN: "${{ github.token }}" }
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Rollback must run from main"
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+
+      - name: Install pinned dependencies
         run: |
-          gh issue create --title "Rollback to v${{ inputs.version }} failed" \
-            --body "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --label incident || true
+          python -m pip install -r requirements.txt
+          python -m pip check
+
+      - name: Check required credentials
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          for variable in \
+            MLFLOW_TRACKING_URI \
+            MLFLOW_TRACKING_USERNAME \
+            MLFLOW_TRACKING_PASSWORD
+          do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing required secret: $variable"
+              exit 1
+            fi
+          done
+
+      - name: Validate rollback target
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+          ROLLBACK_REASON: ${{ inputs.reason }}
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          export MLFLOW_REGISTRY_URI="$MLFLOW_TRACKING_URI"
+
+          python -m scripts.rollback \
+            --to-version "$TARGET_VERSION" \
+            --reason "$ROLLBACK_REASON" \
+            --output-dir "$RUNNER_TEMP/emissionlens-rollback" \
+            --prepare-only
+
+      - name: Upload rollback decision evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-decision-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/emissionlens-rollback/decision.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Write rollback summary
+        if: always()
+        run: |
+          {
+            echo "## EmissionLens Rollback"
+            echo ""
+            echo "Mode: target validation only"
+            echo ""
+            echo "Git SHA: $GITHUB_SHA"
+            echo ""
+
+            if [ -f "$RUNNER_TEMP/emissionlens-rollback/decision.json" ]; then
+              echo '```json'
+              cat "$RUNNER_TEMP/emissionlens-rollback/decision.json"
+              echo '```'
+            else
+              echo "No decision artifact was produced. Check execution logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

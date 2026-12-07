@@ -1,10 +1,5 @@
-# Training / CT pipeline (CPU only)
-fastapi==0.115.0
-pydantic==2.9.2
+# Dataset preparation, validation and Azure DVC
 numpy==2.1.1
 pandas==2.2.3
-scikit-learn==1.5.2
-mlflow==2.16.2
 dvc[azure]==3.67.1
-pathspec>=0.10.3,<1.0
-sqlalchemy>=2.0.30,<2.1
+pathspec==0.12.1

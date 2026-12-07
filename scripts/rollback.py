@@ -1,34 +1,290 @@
-"""Restore the champion alias to a previously approved model version."""
+"""Standalone rollback execution and audit evidence."""
+
 import argparse
+import json
+import os
 import sys
+from pathlib import Path
 
 import mlflow
+from mlflow import MlflowClient
 
-from common.config import CHAMPION_ALIAS
-from ml.registry import EXPERIMENT, champion_version, get_client, model_name, write_output
+from ml.ct_cli import write_decision
+from ml.registry import (
+    MODEL_NAME,
+    load_approved_version,
+    resolve_champion,
+)
+from ml.rollback import rollback_model
+from ml.train_baseline import get_git_sha
+
+EXPERIMENT_NAME = "EmissionLens-CO"
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--to-version", required=True)
-    ap.add_argument("--reason", default="manual rollback")
-    a = ap.parse_args()
-    client, name = get_client(), model_name()
-    target = client.get_model_version(name, a.to_version)
-    if target.tags.get("approved") != "true" or not target.tags.get("approval_run_id"):
-        print(f"v{a.to_version} was never approved; refusing to roll back to it")
-        return 1
-    current = champion_version(client, name)
-    client.set_registered_model_alias(name, CHAMPION_ALIAS, a.to_version)
-    mlflow.set_experiment(EXPERIMENT)
-    with mlflow.start_run(run_name=f"rollback-to-v{a.to_version}"):
-        mlflow.set_tags({"stage": "rollback", "reason": a.reason,
-                         "from_version": current.version if current else "",
-                         "to_version": a.to_version})
-    write_output(rolled_back_to=a.to_version, from_version=current.version if current else "")
-    print(f"champion alias restored: v{current.version if current else '-'} -> v{a.to_version}")
-    return 0
+def log_rollback(client, run_id, result):
+    """Persist rollback parameters, outcome and evidence."""
+
+    for key in (
+        "git_sha",
+        "model_name",
+        "target_version",
+        "reason",
+        "mode",
+    ):
+        client.log_param(run_id, key, result[key])
+
+    for key in (
+        "operation",
+        "decision",
+        "champion_before",
+        "champion_after",
+        "alias_changed",
+        "live_verified",
+        "success",
+        "failure_type",
+    ):
+        value = result.get(key)
+
+        if value is not None:
+            client.set_tag(run_id, key, str(value))
+
+    client.log_dict(
+        run_id,
+        result,
+        "decision.json",
+    )
+
+
+def run_rollback(
+    client,
+    target_version,
+    *,
+    reason,
+    git_sha,
+    output_dir,
+    experiment_id,
+    model_name=MODEL_NAME,
+    redeploy=None,
+    verify_live=None,
+):
+    """Execute or prepare rollback with persistent audit evidence."""
+
+    target = str(target_version)
+
+    if not target.isascii() or not target.isdigit() or int(target) < 1:
+        raise ValueError("Invalid target model version")
+
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("Rollback reason is required")
+
+    if (redeploy is None) != (verify_live is None):
+        raise ValueError("Both deployment callbacks are required")
+
+    output_dir = Path(output_dir)
+
+    if (output_dir / "decision.json").exists():
+        raise RuntimeError("Use a fresh output directory")
+
+    mode = (
+        "prepare_only"
+        if redeploy is None
+        else "release"
+    )
+
+    result = {
+        "operation": "rollback",
+        "mode": mode,
+        "reason": reason.strip(),
+        "git_sha": git_sha,
+        "model_name": model_name,
+        "target_version": target,
+        "audit_run_id": None,
+        "champion_before": None,
+        "champion_after": None,
+        "alias_changed": False,
+        "live_verified": False,
+        "success": False,
+        "decision": "rollback_started",
+        "failure_type": None,
+    }
+
+    run_id = None
+    stage = "audit_start"
+
+    try:
+        audit = client.create_run(
+            experiment_id,
+            run_name=f"rollback-to-v{target}",
+        )
+
+        run_id = audit.info.run_id
+        result["audit_run_id"] = run_id
+
+        stage = "target_validation"
+
+        if mode == "prepare_only":
+            current = resolve_champion(
+                client,
+                model_name,
+            )
+
+            before = str(current.version)
+
+            result["champion_before"] = before
+            result["champion_after"] = before
+
+            load_approved_version(
+                client,
+                target,
+                model_name=model_name,
+            )
+
+            confirmed = resolve_champion(
+                client,
+                model_name,
+            )
+
+            result["champion_after"] = str(
+                confirmed.version
+            )
+
+            if result["champion_after"] != before:
+                raise RuntimeError(
+                    "Champion changed during preparation"
+                )
+
+            result["decision"] = "rollback_target_verified"
+            result["success"] = True
+
+        else:
+            stage = "rollback_execution"
+
+            released = rollback_model(
+                client,
+                target,
+                reason=reason,
+                redeploy=redeploy,
+                verify_live=verify_live,
+                model_name=model_name,
+            )
+
+            result.update(released)
+
+    except Exception as exc:
+        result["success"] = False
+        result["decision"] = f"{stage}_failed"
+        result["failure_type"] = type(exc).__name__
+
+        if stage == "rollback_execution":
+            result["champion_after"] = None
+            result["alias_changed"] = None
+
+    # Preserve local evidence before remote logging.
+    write_decision(output_dir, result)
+
+    if run_id is not None:
+        try:
+            log_rollback(
+                client,
+                run_id,
+                result,
+            )
+
+            client.set_terminated(
+                run_id,
+                status=(
+                    "FINISHED"
+                    if result["success"]
+                    else "FAILED"
+                ),
+            )
+
+        except Exception as exc:
+            result["success"] = False
+            result["audit_logging_failed"] = True
+            result["audit_failure_type"] = type(exc).__name__
+
+            write_decision(output_dir, result)
+
+            try:
+                client.set_terminated(
+                    run_id,
+                    status="FAILED",
+                )
+            except Exception:
+                print(
+                    "Unable to finalize rollback audit run",
+                    file=sys.stderr,
+                )
+
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="EmissionLens guarded model rollback"
+    )
+
+    parser.add_argument(
+        "--to-version",
+        required=True,
+    )
+
+    parser.add_argument(
+        "--reason",
+        required=True,
+        help="Rollback justification; do not include credentials",
+    )
+
+    parser.add_argument(
+        "--output-dir",
+        required=True,
+        type=Path,
+    )
+
+    parser.add_argument(
+        "--prepare-only",
+        required=True,
+        action="store_true",
+        help="Validate target without changing champion",
+    )
+
+    args = parser.parse_args()
+
+    tracking_uri = os.environ.get(
+        "MLFLOW_TRACKING_URI", ""
+    )
+
+    if not tracking_uri.startswith("https://"):
+        raise RuntimeError(
+            "Configure the shared HTTPS MLflow URI"
+        )
+
+    git_sha = get_git_sha()
+
+    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_registry_uri(tracking_uri)
+
+    experiment = mlflow.set_experiment(
+        EXPERIMENT_NAME
+    )
+
+    client = MlflowClient()
+
+    result = run_rollback(
+        client,
+        args.to_version,
+        reason=args.reason,
+        git_sha=git_sha,
+        output_dir=args.output_dir,
+        experiment_id=experiment.experiment_id,
+    )
+
+    print(json.dumps(result, indent=2))
+
+    if not result["success"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

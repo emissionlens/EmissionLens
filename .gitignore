@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 data/raw
 data/processed
+/data/releases/row-provenance-v1/*.csv
 mlruns/
 mlflow.db
 testmodel/

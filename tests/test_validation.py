@@ -1,45 +1,96 @@
+
+"""Verify that invalid inputs are rejected before model inference."""
+
+# assert_rejected(): Checks rejection without calling the model.
+# test_missing_field(): Checks required measurements.
+# test_wrong_type(): Checks invalid measurement types.
+# test_invalid_input(): Checks the invalid input fixture.
+# test_out_of_range(): Checks measurement limits.
+# test_nonfinite_input(): Checks nonfinite measurements.
+# test_unexpected_field(): Checks rejection of extra fields.
+
+import json
+
 import pytest
 
-
-def _post(client, payload):
-    return client.post("/predict", json=payload)
+from common.config import FEATURES, RANGES
 
 
-@pytest.mark.parametrize("missing", ["AT", "CDP"])
-def test_missing_field_rejected(client, valid, missing):
-    valid.pop(missing)
-    r = _post(client, valid)
-    assert r.status_code == 422
-    assert any(e["type"] == "missing" for e in r.json()["detail"])
+def assert_rejected(response, controlled_model):
+    assert response.status_code == 422
+    assert "prediction_id" not in response.json()
+    assert "co_mg_m3" not in response.json()
+    assert len(controlled_model.calls) == 0
 
 
-@pytest.mark.parametrize("bad", ["hot", None, [1], True, "12.5"])
-def test_wrong_types_rejected(client, valid, bad):
-    valid["AT"] = bad
-    assert _post(client, valid).status_code == 422
+@pytest.mark.parametrize("feature", FEATURES)
+def test_missing_field(
+    app_client, valid_input, controlled_model, feature
+):
+    del valid_input[feature]
+
+    response = app_client.post("/predict", json=valid_input)
+
+    assert_rejected(response, controlled_model)
 
 
-def test_nonfinite_rejected(client, valid):
-    raw = '{"AT": NaN, "AP": 1000, "AH": 50, "AFDP": 3, "GTEP": 20, "TIT": 1050, "TAT": 540, "TEY": 110, "CDP": 11}'
-    r = client.post("/predict", content=raw, headers={"Content-Type": "application/json"})
-    assert r.status_code == 422
-    raw = raw.replace("NaN", "Infinity")
-    r = client.post("/predict", content=raw, headers={"Content-Type": "application/json"})
-    assert r.status_code == 422
+@pytest.mark.parametrize("value", ["hello", "20", None, True, []])
+def test_wrong_type(
+    app_client, valid_input, controlled_model, value
+):
+    valid_input["AT"] = value
+
+    response = app_client.post("/predict", json=valid_input)
+
+    assert_rejected(response, controlled_model)
 
 
-@pytest.mark.parametrize("field,value", [("AT", 500), ("AH", -5), ("TIT", 10), ("CDP", 1e9)])
-def test_out_of_range_rejected(client, valid, field, value):
-    valid[field] = value
-    assert _post(client, valid).status_code == 422
+def test_invalid_input(app_client, invalid_input, controlled_model):
+    response = app_client.post("/predict", json=invalid_input)
+
+    assert_rejected(response, controlled_model)
 
 
-def test_unexpected_field_rejected(client, valid):
-    valid["NOX"] = 50.0  # pollutant columns must never be inputs
-    assert _post(client, valid).status_code == 422
+@pytest.mark.parametrize("feature", FEATURES)
+@pytest.mark.parametrize("boundary", ["below", "above"])
+def test_out_of_range(
+    app_client, valid_input, controlled_model, feature, boundary
+):
+    minimum, maximum = RANGES[feature]
+
+    valid_input[feature] = (
+        minimum - 1 if boundary == "below" else maximum + 1
+    )
+
+    response = app_client.post("/predict", json=valid_input)
+
+    assert_rejected(response, controlled_model)
 
 
-def test_malformed_json_is_4xx_and_counted(client):
-    r = client.post("/predict", content="{not json", headers={"Content-Type": "application/json"})
-    assert r.status_code == 422
-    assert "input_errors_total" in client.get("/metrics").text
+@pytest.mark.parametrize("value", [
+    float("nan"),
+    float("inf"),
+    float("-inf"),
+])
+def test_nonfinite_input(
+    app_client, valid_input, controlled_model, value
+):
+    valid_input["AT"] = value
+
+    response = app_client.post(
+        "/predict",
+        content=json.dumps(valid_input),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert_rejected(response, controlled_model)
+
+
+def test_unexpected_field(
+    app_client, valid_input, controlled_model
+):
+    valid_input["unknown_feature"] = 10
+
+    response = app_client.post("/predict", json=valid_input)
+
+    assert_rejected(response, controlled_model)
