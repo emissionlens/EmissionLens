@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from scripts.deploy_render import (
     deploy_and_verify,
@@ -35,8 +36,51 @@ class RenderRelease:
 
         self.app_url = os.environ["APP_URL"]
 
+        service = os.environ["RENDER_SERVICE_ID"]
+
+        try:
+            hook = urlsplit(
+                os.environ["RENDER_DEPLOY_HOOK"]
+            )
+
+            app = urlsplit(self.app_url)
+
+        except ValueError:
+            raise RuntimeError(
+                "Invalid deployment URL configuration"
+            ) from None
+
+        if (
+            hook.scheme != "https"
+            or hook.netloc != "api.render.com"
+            or hook.path != f"/deploy/{service}"
+            or not hook.query
+            or hook.fragment
+        ):
+            raise RuntimeError(
+                "Invalid Render deployment hook configuration"
+            )
+
+        if (
+            app.scheme != "https"
+            or not app.hostname
+            or app.username is not None
+            or app.password is not None
+            or app.query
+            or app.fragment
+            or app.path not in {"", "/"}
+        ):
+            raise RuntimeError(
+                "Invalid application URL configuration"
+            )
+
         # Capture the existing image before changing the champion.
         self.image = get_live_image()
+
+        print(
+            f"Captured production image: {self.image}",
+            flush=True,
+        )
 
     def redeploy(self, version):
         """Redeploy the original image with the expected model."""
