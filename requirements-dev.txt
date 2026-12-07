@@ -1,7 +1,8 @@
+# Runtime and development dependencies for automated
+# testing, code quality and security verification.
 -r requirements.txt
-mlflow==2.16.2
-httpx==0.27.2
+
 pytest==8.3.3
+httpx==0.28.1
 ruff==0.6.9
 bandit==1.7.10
-sqlalchemy>=2.0.30,<2.1

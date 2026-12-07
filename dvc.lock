@@ -18,12 +18,12 @@ stages:
     deps:
     - path: common/config.py
       hash: md5
-      md5: e59ac44618820c1795e2e8043b3a1b8d
-      size: 1431
+      md5: 594b6ae59d8cb57416479f6973a0e7e5
+      size: 886
     - path: common/contract.py
       hash: md5
-      md5: a8374790c277d31168a07424ee3edcc0
-      size: 1978
+      md5: 277bb228b9c0c02a42833e278ac66156
+      size: 2031
     - path: data/raw
       hash: md5
       md5: a540aa78d7e6d45d8b7fe4086b393b03.dir

@@ -1,5 +1,0 @@
-{
-  "_comment": "FREEZE these values after the development experiments and BEFORE looking at 2015 results. Never lower them afterwards.",
-  "absolute_rmse_ceiling": 2.0,
-  "min_relative_improvement": 0.02
-}

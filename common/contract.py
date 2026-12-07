@@ -1,4 +1,4 @@
-"""Data contract used by prepare_data, CT, and promotion."""
+"""Data contract used by dataset preparation and release validation."""
 import numpy as np
 import pandas as pd
 
@@ -37,9 +37,9 @@ def validate_frame(df: pd.DataFrame, require_target: bool = True) -> dict:
             errors.append(f"CO: labels above {CO_MAX_PLAUSIBLE}")
 
     # Audits: reported, never silently fixed
-    if "AH" in df.columns and (df["AH"] > 100).any():
+    if pd.api.types.is_numeric_dtype(df["AH"]) and (df["AH"] > 100).any():
         warnings.append(f"AH: {int((df['AH'] > 100).sum())} rows above 100 % humidity (kept)")
-    if "AP" in df.columns and not (900 <= df["AP"].median() <= 1100):
+    if pd.api.types.is_numeric_dtype(df["AP"]) and not (900 <= df["AP"].median() <= 1100):
         warnings.append("AP: median outside 900-1100 - check pressure units")
     dups = int(df.duplicated().sum())
     if dups:

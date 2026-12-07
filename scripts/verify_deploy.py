@@ -1,85 +1,80 @@
-"""Verify a running service: ready, real prediction, exact loaded model version.
-
---expect-version accepts a number, or 'champion' to resolve it from the MLflow registry.
-Uses only the standard library (plus mlflow when expect-version=champion).
-"""
+"""HTTP smoke test for a running service with a known model version."""
 import argparse
 import json
-import sys
+import math
 import time
-import urllib.error
 import urllib.request
 
-SAMPLE = dict(AT=6.86, AP=1007.9, AH=96.8, AFDP=3.5, GTEP=19.66, TIT=1059.2,
-              TAT=550.0, TEY=114.7, CDP=10.6)
+from common.config import SMOKE_INPUT
 
 
-def call(url, method="GET", body=None, key=None, timeout=30):
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["X-API-Key"] = key
+def call(url: str, method: str = "GET", body: dict | None = None, timeout: float = 10):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b"{}")
-
-
-def resolve_champion() -> str:
-    from ml.registry import champion_version, get_client, model_name
-    mv = champion_version(get_client(), model_name())
-    if mv is None:
-        raise SystemExit("no champion alias in registry")
-    return str(mv.version)
+    request = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.load(response)
+        if not isinstance(payload, dict):
+            raise ValueError("expected a JSON object")
+        return response.status, payload
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--url", required=True)
-    ap.add_argument("--expect-version", default=None)
-    ap.add_argument("--api-key", default=None)
-    ap.add_argument("--reload", action="store_true", help="POST /admin/reload first")
-    ap.add_argument("--timeout", type=int, default=300)
-    a = ap.parse_args()
-    base = a.url.rstrip("/")
-    expect = resolve_champion() if a.expect_version == "champion" else a.expect_version
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--expect-version", required=True)
+    parser.add_argument("--timeout", type=int, default=90, help="Readiness timeout in seconds")
+    args = parser.parse_args()
+    base = args.url.rstrip("/")
+    expected = args.expect_version
 
-    if a.reload:
-        status, body = call(f"{base}/admin/reload", "POST", key=a.api_key)
-        print("reload:", status, body)
-        if status != 200:
-            return 1
-
-    deadline, ready = time.time() + a.timeout, False
-    while time.time() < deadline:
+    deadline = time.monotonic() + args.timeout
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            status, body = call(f"{base}/ready")
-            if status == 200:
-                ready = True
+            status, ready = call(f"{base}/ready", timeout=min(remaining, 5))
+            if status == 200 and ready.get("status") == "ready":
                 break
-            print("not ready yet:", status, body)
-        except Exception as e:  # noqa: BLE001
-            print("waiting:", e)
-        time.sleep(5)
-    if not ready:
+        except (OSError, ValueError) as error:
+            print(f"Waiting for readiness: {error}")
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
+    else:
         print("FAIL: service never became ready")
         return 1
 
-    status, info = call(f"{base}/model-info")
-    if status != 200 or (expect and str(info.get("model_version")) != str(expect)):
-        print(f"FAIL: model-info status={status} loaded={info.get('model_version')} expected={expect}")
+    if ready.get("model_version") != expected:
+        print(f"FAIL: /ready reported {ready.get('model_version')!r}, expected {expected!r}")
         return 1
 
-    status, pred = call(f"{base}/predict", "POST", SAMPLE, key=a.api_key)
-    co = pred.get("co_mg_m3")
-    if status != 200 or co is None or co < 0 or str(pred.get("model_version")) != str(info["model_version"]):
-        print("FAIL: prediction check", status, pred)
+    try:
+        status, info = call(f"{base}/model-info")
+        if status != 200 or info.get("model_version") != expected:
+            print(f"FAIL: /model-info status={status}, loaded={info.get('model_version')!r}, expected {expected!r}")
+            return 1
+
+        status, prediction = call(f"{base}/predict", "POST", SMOKE_INPUT)
+        estimate = prediction.get("co_mg_m3")
+        prediction_id = prediction.get("prediction_id")
+        if (
+            status != 200
+            or prediction.get("model_version") != expected
+            or prediction.get("unit") != "mg/m³"
+            or not isinstance(prediction_id, str)
+            or not prediction_id
+            or not isinstance(estimate, (int, float))
+            or isinstance(estimate, bool)
+            or not math.isfinite(estimate)
+            or estimate < 0
+        ):
+            print(f"FAIL: invalid prediction response, status={status}, body={prediction}")
+            return 1
+    except (OSError, ValueError) as error:
+        print(f"FAIL: HTTP smoke check failed: {error}")
         return 1
-    print(f"OK: version {info['model_version']} predicted CO={co} mg/m3")
+
+    print(f"OK: version {expected} reported a CO estimate of {estimate} mg/m3")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

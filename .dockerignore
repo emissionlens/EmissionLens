@@ -1,18 +1,34 @@
+
+# Exclude development files, datasets, secrets and local artifacts.
 .git
 .github
 .venv
 data
-ml
 tests
 scripts
-monitoring
 artifacts
 testmodel
 mlruns
 *.md
 .env
+.env.*
+.dvc
 __pycache__
 .pytest_cache
 .ruff_cache
-docker-compose.yml
 dvc.yaml
+dvc.lock
+
+# Exclude ML modules by default.
+ml/*
+
+# Allow only the registry and its required Python dependencies.
+# Preserve the existing ML implementation without modifying it.
+!ml/__init__.py
+!ml/registry.py
+!ml/evaluate.py
+!ml/promotion.py
+!ml/train.py
+!ml/data.py
+!ml/provenance.py
+!ml/validate.py

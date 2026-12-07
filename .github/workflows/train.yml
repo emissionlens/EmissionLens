@@ -1,82 +1,125 @@
 name: Continuous Training
+
 on:
   workflow_dispatch:
     inputs:
       dataset-version:
-        description: Dataset version to train on
+        description: Dataset version to evaluate and train on
         type: choice
-        options: [v1, v2]
+        options:
+          - v1
+          - v2
+        default: v1
         required: true
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: emissionlens-release
+  group: production-model-and-deployment
   cancel-in-progress: false
-
-env:
-  MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
-  MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-  MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-  AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_SAS_TOKEN }}
 
 jobs:
   ct:
+    name: Continuous Training - Candidate Preparation
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: requirements-ml.txt }
-      - run: pip install -r requirements-ml.txt
-
-      - name: 1. Select - DVC pull and validate (stops if invalid)
+      - name: Require the main branch
         run: |
-          dvc pull data/processed
-          python -m ml.validate --dataset-version "${{ inputs.dataset-version }}"
-
-      - name: 2-3. Evaluate and retrain (candidate trained and registered)
-        id: train
-        run: python -m ml.train --dataset-version "${{ inputs.dataset-version }}"
-
-      - name: 4. Decide - frozen gates on identical locked rows
-        id: promote
-        run: |
-          set +e
-          python -m ml.promote --candidate-version "${{ steps.train.outputs.candidate_version }}"
-          rc=$?
-          if [ "$rc" -eq 10 ]; then echo "Candidate rejected; champion retained"; exit 0; fi
-          exit $rc
-
-      - name: 5. Verify - refresh service, readiness, real prediction, exact version
-        if: steps.promote.outputs.decision == 'promoted'
-        id: verify
-        run: |
-          python -m scripts.verify_deploy --url "${{ secrets.APP_URL }}" --reload \
-            --expect-version "${{ steps.promote.outputs.version }}" \
-            --api-key "${{ secrets.API_KEY }}" --timeout 300
-
-      - name: Auto-rollback if verification failed
-        if: failure() && steps.promote.outputs.decision == 'promoted'
-        run: |
-          if [ -n "${{ steps.promote.outputs.previous_version }}" ]; then
-            python -m scripts.rollback --to-version "${{ steps.promote.outputs.previous_version }}" \
-              --reason "auto-rollback: verification failed after promotion"
-            python -m scripts.verify_deploy --url "${{ secrets.APP_URL }}" --reload \
-              --expect-version "${{ steps.promote.outputs.previous_version }}" \
-              --api-key "${{ secrets.API_KEY }}" --timeout 300
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Continuous Training must run from main"
+            exit 1
           fi
 
-      - name: Record incident
-        if: failure()
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          gh issue create --title "CT run failed (${{ inputs.dataset-version }})" \
-            --body "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --label incident || true
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-      - name: Summary
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-ml.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install -r requirements.txt -r requirements-ml.txt
+          python -m pip check
+
+      - name: Check required credentials
+        env:
+          AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_SAS_TOKEN }}
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          for variable in \
+            AZURE_STORAGE_SAS_TOKEN \
+            MLFLOW_TRACKING_URI \
+            MLFLOW_TRACKING_USERNAME \
+            MLFLOW_TRACKING_PASSWORD
+          do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing required secret: $variable"
+              exit 1
+            fi
+          done
+
+      - name: Configure Azure DVC authentication
+        env:
+          AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_SAS_TOKEN }}
+        run: |
+          dvc remote modify --local azure sas_token "$AZURE_STORAGE_SAS_TOKEN"
+          git check-ignore .dvc/config.local
+
+      - name: Execute CT candidate preparation
+        env:
+          DATASET_VERSION: ${{ inputs.dataset-version }}
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          export MLFLOW_REGISTRY_URI="$MLFLOW_TRACKING_URI"
+
+          python -m ml.ct_cli \
+            --dataset-version "$DATASET_VERSION" \
+            --output-dir "$RUNNER_TEMP/emissionlens-ct" \
+            --prepare-only
+
+      - name: Upload CT decision evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ct-decision-${{ inputs.dataset-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/emissionlens-ct/decision.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Write execution summary
         if: always()
         run: |
-          echo "decision=${{ steps.promote.outputs.decision }} candidate=${{ steps.train.outputs.candidate_version }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## EmissionLens Continuous Training"
+            echo ""
+            echo "Mode: candidate preparation only"
+            echo ""
+            echo "Git SHA: $GITHUB_SHA"
+            echo ""
+
+            if [ -f "$RUNNER_TEMP/emissionlens-ct/decision.json" ]; then
+              echo '```json'
+              cat "$RUNNER_TEMP/emissionlens-ct/decision.json"
+              echo '```'
+            else
+              echo "No decision artifact was produced. Check execution logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove local Azure credentials
+        if: always()
+        run: |
+          rm -f .dvc/config.local
