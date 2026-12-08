@@ -1,0 +1,14 @@
+# Load version-controlled dashboards from the monitoring directory.
+
+apiVersion: 1
+
+providers:
+  - name: EmissionLens
+    orgId: 1
+    folder: EmissionLens
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 15
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

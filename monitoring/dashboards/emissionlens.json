@@ -1,0 +1,322 @@
+{
+  "id": null,
+  "uid": "emissionlens-monitoring",
+  "title": "EmissionLens | Model and API Monitoring",
+  "description": "Local observability dashboard for CO regression, application health and model-specific feature drift.",
+  "tags": [
+    "EmissionLens",
+    "MLOps",
+    "Monitoring"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Prediction Requests per Second",
+      "description": "Incoming prediction requests, including unsuccessful requests.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "sum(rate(http_requests_total{job=\"emissionlens\",path=\"/predict\"}[1m]))",
+          "legendFormat": "Requests/s",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Server Error Rate",
+      "description": "Percentage of prediction requests returning HTTP 5xx.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "100 *\n(\n    sum(rate(http_requests_total{\n        job=\"emissionlens\",path=\"/predict\",status=~\"5..\"\n    }[1m]))\n    or\n    0 * sum(rate(http_requests_total{\n        job=\"emissionlens\",path=\"/predict\"\n    }[1m]))\n)\n/\nsum(rate(http_requests_total{\n    job=\"emissionlens\",path=\"/predict\"\n}[1m]))",
+          "legendFormat": "5xx errors",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Prediction Latency - P95",
+      "description": "95th percentile duration of HTTP prediction requests.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "histogram_quantile(\n    0.95,\n    sum by (le) (\n        rate(http_request_duration_seconds_bucket{\n            job=\"emissionlens\",path=\"/predict\"\n        }[1m])\n    )\n)",
+          "legendFormat": "P95 latency",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "CO Prediction Distribution",
+      "description": "Distribution of successful CO estimates in mg/m3.",
+      "type": "heatmap",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "sum by (le) (\n    rate(co_prediction_mg_m3_bucket{\n        job=\"emissionlens\"\n    }[1m])\n)",
+          "legendFormat": "{{le}}",
+          "refId": "A",
+          "format": "heatmap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "calculate": false,
+        "yAxis": {
+          "unit": "mg/m3",
+          "axisPlacement": "left"
+        },
+        "legend": {
+          "show": true
+        },
+        "tooltip": {
+          "show": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Feature Drift - Total Variation Distance",
+      "description": "Nine input features compared against the loaded model's training reference. Scores become available after 500 observations and update every 100.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 18,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "feature_drift{job=\"emissionlens\"}",
+          "legendFormat": "{{feature}} - v{{model_version}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Active Model Version",
+      "description": "Concrete MLflow model version actually loaded by the application.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "emissionlens-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 16,
+        "w": 6,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "emissionlens-prometheus"
+          },
+          "expr": "model_info{job=\"emissionlens\"} == 1",
+          "legendFormat": "Version {{model_version}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    }
+  ]
+}

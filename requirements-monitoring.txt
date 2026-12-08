@@ -1,0 +1,4 @@
+# Optional dependencies for local application monitoring
+# and structured logging.
+structlog==25.4.0
+prometheus-client==0.22.1
