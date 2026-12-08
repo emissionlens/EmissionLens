@@ -460,3 +460,16 @@ Keep production registry and hosting credentials in the runtime or GitHub secret
 | 10. Dev/prod parity | Use the same Dockerfile in local verification and PR CI. Production will use the same packaging with the registry configured at runtime. |
 | 11. Logs | Service and fixture startup logs go to stdout for collection by the runtime. |
 | 12. Admin processes | Data download, preparation and validation run as separate commands. Training, promotion and rollback will run separately from the web process. |
+
+## Model lifecycle verification evidence
+
+See [ML experiments and model lifecycle documentation](ml/README_experiments.md)
+for the frozen quality gates, hosted CT results, official V2 candidate
+rejection, controlled staging promotion, rollback and production
+isolation verification.
+
+Model-only CT and rollback operations reuse the existing immutable
+application image and share the production concurrency group with CD.
+
+Successful promotion and rollback were demonstrated in isolated local
+staging because the official V2 candidate failed the frozen quality gates.
