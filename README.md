@@ -204,6 +204,10 @@ All tests passed. The warnings originated from library dependencies and did not 
 
 The test suite covers application behavior, data validation, training, model registration, promotion decisions, deployment integration and rollback.
 
+Following the optional monitoring integration, the complete test
+suite was independently verified with the monitoring dependencies
+installed: 352 tests passed, with 4 nonblocking dependency warnings.
+
 ### Verified model versions
 
 | Environment | Model source | Version | Smoke test CO estimate (mg/m3) |
@@ -416,3 +420,29 @@ See [Docker Hub setup and image publishing](DEPLOYMENT.md#docker-hub-setup-and-i
 | [Live application](https://emissionlens-ai.onrender.com) | Hosted inference and loaded model version |
 
 The mandatory implementation has been verified through reviewed pull requests, automated tests, dataset versioning, tracked experiments, production deployment, actual V2 retraining and candidate rejection, controlled promotion and rollback, and live inference verification.
+
+## Optional monitoring and observability
+
+The project includes an optional monitoring implementation that extends
+the application with:
+
+- Structured JSON logging using Structlog.
+- Request tracing and prediction logging.
+- Docker log rotation and filtering.
+- Model-specific feature drift detection.
+- Prometheus metrics.
+- A six-panel Grafana dashboard.
+- Controlled traffic replay.
+
+The monitoring infrastructure runs locally using Docker Compose and
+is disabled by default in production.
+
+The existing production Dockerfile, deployment workflows, prediction
+logic and model-loading mechanisms remain unchanged.
+
+The controlled monitoring demonstration successfully verified drift
+detection and recovery, request tracing, metrics collection and
+application functionality without Prometheus and Grafana.
+
+See [Monitoring documentation](monitoring/README.md) for setup
+instructions, verification results and dashboard screenshots.
